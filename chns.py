@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-from netgen.geom2d import unit_square
+from netgen.geom2d import SplineGeometry
 import ngsolve as ngs
 
 from weakform import ModelH , ModelAGG
@@ -73,8 +73,8 @@ class CHNSSolver:
     def sold(self):
         return self.solver.sold
 
-    def adaptive_step(self, dt : float) -> tuple:
-        return self.solver.adaptive_step(dt)
+    def adaptive_step(self, dt : float, t : float = None) -> tuple:
+        return self.solver.adaptive_step(dt, t=t)
 
 
 # ---------------------------------------------------------------------------
@@ -102,8 +102,12 @@ def _find_last_sol():
 def main():
     os.makedirs("solution/sol", exist_ok=True)
 
-    mesh = ngs.Mesh(unit_square.GenerateMesh(maxh=params.maxh))
-
+    geo = SplineGeometry()
+    L   = params.domain_L
+    geo.AddRectangle((0, 0), (L, 2 * L), bcs=["bottom", "right", "top", "left"])
+    mesh = ngs.Mesh(geo.GenerateMesh(maxh=params.maxh))
+    mesh.ngmesh.Save("newmesh.vol")
+    
     chns = CHNSSolver(mesh)
 
     if params.restart:
@@ -120,25 +124,41 @@ def main():
         step = 0
         dt   = params.dt_init
 
+    log_mode = "a" if params.restart else "w"
+    log_txt  = open("solution/log.txt", log_mode)
+    log_csv  = open("solution/log.csv", log_mode)
+    if not params.restart:
+        log_csv.write("time,status,total_its,err_u,err_p,err_c,err_mu,dt_new\n")
 
-    while t < params.t_final:
-        print("\nt = {:.4e}  step {:4d}  dt = {:.2e}".format(t, step, dt))
+    chns.solver.log_file = log_txt
 
-        accepted, dt_new, local_err, total_its = chns.adaptive_step(dt)
+    try:
+        while t < params.t_final:
+            print("\nStarting solve at t = {:.6e}".format(t))
 
-        if accepted:
-            t    += dt
-            step += 1
-            dt    = dt_new
-            ngs.Redraw(blocking=False)
-            if step % params.save_every == 0:
-                chns.s.Save(_sol_filename(t))
-        else:
-            dt = dt_new
-            if dt < params.dt_min:
-                print("\ndt = {:.2e} < dt_min = {:.2e}, stopping.".format(
-                      dt, params.dt_min))
-                break
+            accepted, dt_new, err_u, err_p, err_c, err_mu, total_its = chns.adaptive_step(dt, t=t)
+
+            status = "accepted" if accepted else "rejected"
+            log_csv.write("{:.6e},{:s},{:d},{:.6e},{:.6e},{:.6e},{:.6e},{:.6e}\n".format(
+                t, status, total_its, err_u, err_p, err_c, err_mu, dt_new))
+            log_csv.flush()
+
+            if accepted:
+                t    += dt
+                step += 1
+                dt    = dt_new
+                ngs.Redraw(blocking=False)
+                if step % params.save_every == 0:
+                    chns.s.Save(_sol_filename(t))
+            else:
+                if dt <= params.dt_min:
+                    print("\ndt = {:.2e} already at dt_min = {:.2e} and rejected, stopping.".format(
+                          dt, params.dt_min))
+                    break
+                dt = dt_new
+    finally:
+        log_txt.close()
+        log_csv.close()
 
     chns.s.Save(_sol_filename(t))
     print("\nDone.  t = {:.4e}  total accepted steps = {:d}".format(t, step))

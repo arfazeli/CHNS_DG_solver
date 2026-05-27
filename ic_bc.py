@@ -54,10 +54,12 @@ def set_initial_conditions(solver : object) -> None:
         _ic_block(solver)
     elif ic == "perturbed_interface":
         _ic_perturbed_interface(solver)
+    elif ic == "bubble":
+        _ic_bubble(solver)
     else:
         raise ValueError(
-            "Unknown IC_TYPE '{}'. Choose 'spinodal', 'block', or "
-            "'perturbed_interface'.".format(params.IC_TYPE)
+            "Unknown IC_TYPE '{}'. Choose 'spinodal', 'block', "
+            "'perturbed_interface', or 'bubble'.".format(params.IC_TYPE)
         )
 
 
@@ -152,6 +154,40 @@ def _ic_perturbed_interface(solver):
     _set_cf_fields(solver, c_ic, mu_ic)
     print("IC set: perturbed_interface  A1={} n1={}  A2={} n2={}".format(
           A1, n1, A2, n2))
+    print("        mesh elements : {:d}".format(solver.mesh.ne))
+    print("        total DOFs    : {:d}".format(solver.fes.ndof))
+
+
+# ===========================================================================
+#  IC 4 — Rising bubble
+#
+#  IC_TYPE = "bubble"
+#
+#  A single circular bubble of lighter fluid (c = -1, rho1) placed near the
+#  bottom of the domain, surrounded by heavier fluid (c = +1, rho2).
+#  The tanh profile resolves the diffuse interface:
+#    d   = sqrt((x-x0)^2 + (y-y0)^2) - R   (signed distance, + outside)
+#    c   = tanh(d / (sqrt(2)*eps))
+#  Buoyancy drives the bubble upward when rho2 > rho1 (AGG model).
+#  Parameters: IC_BUBBLE_X, IC_BUBBLE_Y, IC_BUBBLE_R
+# ===========================================================================
+
+def _ic_bubble(solver):
+    eps  = params.eps_ch
+    sig  = params.sigma_hat
+    x0   = params.IC_BUBBLE_X
+    y0   = params.IC_BUBBLE_Y
+    R    = params.IC_BUBBLE_R
+
+    r     = ngs.sqrt((ngs.x - x0)**2 + (ngs.y - y0)**2)
+    d     = r - R
+    c_ic  = tanh(d / (msqrt(2) * eps))
+    mu_ic = (sig / eps) * (c_ic**3 - c_ic)
+
+    _set_cf_fields(solver, c_ic, mu_ic)
+    print("IC set: bubble  center=({:.3f},{:.3f})  R={:.4f}  diameter={:.4f}".format(
+          x0, y0, R, 2*R))
+    print("        interface width ~{:.4f}  (4*sqrt(2)*eps)".format(4*msqrt(2)*eps))
     print("        mesh elements : {:d}".format(solver.mesh.ne))
     print("        total DOFs    : {:d}".format(solver.fes.ndof))
 

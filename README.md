@@ -16,11 +16,11 @@ python post_process.py
 
 ### ModelH — matched densities (`rho1 == rho2`, `eta1 == eta2`)
 
-$$\rho \, \partial_t u + \rho (u \cdot \nabla) u - \nabla \cdot (2\eta \, D(u)) + \nabla p = \mu \nabla c + \rho \, g$$
+$$\rho \, \partial_t \mathbf{u} + \rho \, (\mathbf{u} \cdot \nabla) \mathbf{u} - \nabla \cdot (2\eta \, D(\mathbf{u})) + \nabla p = \mu \, \nabla c + \rho \, \mathbf{g}$$
 
-$$\nabla \cdot u = 0$$
+$$\nabla \cdot \mathbf{u} = 0$$
 
-$$\partial_t c + u \cdot \nabla c = \nabla \cdot (M_\text{mob} \, \nabla \mu)$$
+$$\partial_t c + \mathbf{u} \cdot \nabla c = \nabla \cdot (M_\text{mob} \, \nabla \mu)$$
 
 $$\mu = \frac{\hat{\sigma}}{\varepsilon} (c^3 - c) - \hat{\sigma} \, \varepsilon \, \Delta c$$
 
@@ -28,17 +28,17 @@ $$\mu = \frac{\hat{\sigma}}{\varepsilon} (c^3 - c) - \hat{\sigma} \, \varepsilon
 
 Variable coefficients:
 
-$$\rho(c) = \frac{\rho_2 - \rho_1}{2} c + \frac{\rho_1 + \rho_2}{2}, \qquad \eta(c) = \frac{\eta_2 - \eta_1}{2} c + \frac{\eta_1 + \eta_2}{2}$$
+$$\rho(c) = \frac{\rho_2 - \rho_1}{2} \, c + \frac{\rho_1 + \rho_2}{2}, \qquad \eta(c) = \frac{\eta_2 - \eta_1}{2} \, c + \frac{\eta_1 + \eta_2}{2}$$
 
-$$\tilde{J} = -\frac{\rho_2 - \rho_1}{2} \, M_\text{mob} \, \nabla \mu$$
+$$\tilde{\mathbf{J}} = -\frac{\rho_2 - \rho_1}{2} \, M_\text{mob} \, \nabla \mu$$
 
 Governing equations (eqs. 2.34–2.37):
 
-$$\rho(c) \, \partial_t u + \bigl((\rho(c) \, u + \tilde{J}) \cdot \nabla\bigr) u - \nabla \cdot (2\eta(c) \, D(u)) + \nabla p = \mu \nabla c + \rho(c) \, g$$
+$$\rho(c) \, \partial_t \mathbf{u} + \bigl((\rho(c) \, \mathbf{u} + \tilde{\mathbf{J}}) \cdot \nabla\bigr) \mathbf{u} - \nabla \cdot (2\eta(c) \, D(\mathbf{u})) + \nabla p = \mu \, \nabla c + \rho(c) \, \mathbf{g}$$
 
-$$\nabla \cdot u = 0$$
+$$\nabla \cdot \mathbf{u} = 0$$
 
-$$\partial_t c + u \cdot \nabla c = \nabla \cdot (M_\text{mob} \, \nabla \mu)$$
+$$\partial_t c + \mathbf{u} \cdot \nabla c = \nabla \cdot (M_\text{mob} \, \nabla \mu)$$
 
 $$\mu = \frac{\hat{\sigma}}{\varepsilon}(c^3 - c) - \hat{\sigma} \, \varepsilon \, \Delta c$$
 

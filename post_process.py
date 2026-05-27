@@ -20,7 +20,7 @@ from pathlib import Path
 from multiprocessing.pool import Pool
 from multiprocessing import cpu_count
 
-from netgen.geom2d import unit_square
+from netgen.geom2d import SplineGeometry
 import ngsolve as ngs
 
 import user_settings as params
@@ -96,7 +96,11 @@ def sol_to_vtu(sol_dir : str = 'solution/sol/', delete_sol : bool = False, subdi
         os.remove(pvd_path)
 
     # Rebuild the same mesh the solver used
-    mesh = ngs.Mesh(unit_square.GenerateMesh(maxh=params.maxh))
+    geo = SplineGeometry()
+    L   = params.domain_L
+    geo.AddRectangle((0, 0), (L, 2 * L), bcs=["bottom", "right", "top", "left"])
+    mesh = ngs.Mesh(geo.GenerateMesh(maxh=params.maxh))
+    mesh = ngs.Mesh("newmesh.vol")
 
     k   = params.order
     fes = ngs.FESpace([

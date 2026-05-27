@@ -203,7 +203,7 @@ class ModelAGG:
         # rho(c) at current Newton iterate  (trial function c)
         rho_c     = (rho2 - rho1) * 0.5 * c     + (rho1 + rho2) * 0.5
         # rho(c_old) at old time step  (GridFunction c_old)
-        rho_c_old = (rho2 - rho1) * 0.5 * c_old + (rho1 + rho2) * 0.5
+        #rho_c_old = (rho2 - rho1) * 0.5 * c_old + (rho1 + rho2) * 0.5
         # eta(c) at current Newton iterate
         eta_c     = (eta2 - eta1) * 0.5 * c     + (eta1 + eta2) * 0.5
         rho_c_other = (rho2 - rho1) * 0.5 * c.Other() + (rho1 + rho2) * 0.5
@@ -220,13 +220,13 @@ class ModelAGG:
         J_tilde_n   = -(rho2 - rho1) * 0.5 * params.M_mob * ngs.InnerProduct(gradavg(mu), n)
 
         # == mass matrix  (lagged density — reassembled each sub-step) ======
-        self.b += rho_c_old * ngs.InnerProduct(u, v) * ngs.dx
+        self.b += rho_c * ngs.InnerProduct(u, v) * ngs.dx
 
         # == bulk: momentum =================================================
         # rho(c) * (u x u) : grad(v) — nonlinear convection with variable density
         self.a += dt * (-rho_c * ngs.InnerProduct(ngs.OuterProduct(u, u), ngs.Grad(v))) * ngs.dx
         # (J_tilde x u) : grad(v) — extra convection due to diffusive mass flux
-        self.a += dt * (-ngs.InnerProduct(ngs.OuterProduct(J_tilde, u), ngs.Grad(v))) * ngs.dx
+        self.a += dt * (-ngs.InnerProduct(ngs.OuterProduct(u, J_tilde), ngs.Grad(v))) * ngs.dx
         # eta(c) * grad(u) : grad(v) — variable viscosity
         self.a += dt * eta_c * ngs.InnerProduct(ngs.Grad(u), ngs.Grad(v)) * ngs.dx
         # pressure-velocity coupling

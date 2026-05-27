@@ -50,10 +50,12 @@ class Solver:
         self._s_mid   = self.s.vec.CreateVector()
         self._s_full  = self.s.vec.CreateVector()
         self._gf_full = ngs.GridFunction(fes)
+        self._gf_w    = ngs.GridFunction(fes)   # reused to extract per-component Newton norms
 
         # Set True for AGG model — b depends on c_old and must be reassembled
         # at the start of each sub-step after sold is updated.
         self.reassemble_b = False
+        self.log_file     = None   # set to an open file handle to enable Newton logging
 
         #self._limiter = Limiter(mesh, bounds=(-1, 1))
 
@@ -67,7 +69,7 @@ class Solver:
                                       + self.a.mat.AsVector())
         return self.mstar.Inverse(freedofs=self.fes.FreeDofs())
 
-    def _newton_step(self, invmat : object) -> float:
+    def _newton_step(self, invmat : object) -> tuple:
         self.rhs.data  = self.b.mat * self.sold.vec
         self.rhs.data -= self.b.mat * self.s.vec
         self.a.Apply(self.s.vec, self.As)
@@ -75,8 +77,9 @@ class Solver:
         self.w.data    = invmat * self.rhs
         self.s.vec.data += self.w
         wnorm = self.w.Norm()
-        print("|w| = {:7.3e} ".format(wnorm), end="")
-        return wnorm
+        self._gf_w.vec.data = self.w
+        comp_norms = [c.vec.Norm() for c in self._gf_w.components]
+        return wnorm, comp_norms
 
     # ------------------------------------------------------------------
     #  One Newton solve from a given old-state vector
@@ -95,45 +98,74 @@ class Solver:
                 self.b.Assemble()
             invmat = self._build_invmat()
 
-        wnorm = float('inf')
-        its   = 0
-        while wnorm > params.newton_tol and its < params.newton_maxits:
+        w_u     = float('inf')
+        w_c     = float('inf')
+        its     = 0
+        history = []   # list of (wnorm, [u_norm, p_norm, c_norm, mu_norm])
+        while (w_u > params.newton_tol or w_c > params.newton_tol) and its < params.newton_maxits:
             with ngs.TaskManager():
-                wnorm = self._newton_step(invmat)
+                wnorm, comp_norms = self._newton_step(invmat)
+            w_u = comp_norms[0]
+            w_c = comp_norms[2]
+            history.append((wnorm, comp_norms))
             its += 1
 
-        #self._limiter.apply(self.s.components[2])
-
-        converged = wnorm <= params.newton_tol
-        tag       = "[{:s}] ".format(label) if label else ""
+        converged = w_u <= params.newton_tol and w_c <= params.newton_tol
         status    = "OK" if converged else "FAIL"
-        print("    {:s}Newton: {:2d} its  |delta| = {:.2e}  {:s}".format(
-              tag, its, wnorm, status))
+
+        if self.log_file is not None:
+            _VAR_NAMES = ["u", "p", "c", "mu"]
+            tag = "[{:s}]".format(label.strip()) if label else "[]"
+            for i, (w, cnorms) in enumerate(history):
+                parts = "  ".join("{:s}={:.6e}".format(n, v)
+                                  for n, v in zip(_VAR_NAMES, cnorms))
+                self.log_file.write("  {:s} it {:2d}  |w|={:.6e}  {:s}\n".format(
+                    tag, i + 1, w, parts))
+            self.log_file.write("  {:s} Newton {:2d} its  w_u={:.2e}  w_c={:.2e}  {:s}\n\n".format(
+                tag, its, w_u, w_c, status))
+
         return wnorm, its, converged
 
     # ------------------------------------------------------------------
     #  Three-step adaptive implicit-Euler step
     # ------------------------------------------------------------------
 
-    def adaptive_step(self, dt : float) -> tuple:
+    def adaptive_step(self, dt : float, t : float = None) -> tuple:
         """One adaptive time step using the three-step error estimator.
 
         Returns
         -------
-        accepted    : bool
-        dt_new      : float
-        local_error : float
-        total_its   : int
+        accepted : bool
+        dt_new   : float
+        err_u    : float   L2 norm of (u_full  - u_two_halves);  inf on Newton failure
+        err_p    : float   L2 norm of (p_full  - p_two_halves);  inf on Newton failure
+        err_c    : float   L2 norm of (c_full  - c_two_halves);  inf on Newton failure
+        err_mu   : float   L2 norm of (mu_full - mu_two_halves); inf on Newton failure
+        total_its: int
         """
+        if self.log_file is not None:
+            self.log_file.write("=" * 60 + "\n")
+            if t is not None:
+                self.log_file.write("t = {:.6e}  dt = {:.4e}\n".format(t, dt))
+            else:
+                self.log_file.write("dt = {:.4e}\n".format(dt))
+            self.log_file.write("=" * 60 + "\n")
+
         self._s_save.data = self.s.vec
 
-        _, its, conv = self._do_step(self._s_save, dt, label="full  ")
+        _nan4 = (float('nan'),) * 4
+
+        _, its, conv = self._do_step(self._s_save, dt, label="full")
         total_its = its
         if not conv:
             self.s.vec.data = self._s_save
             dt_new = max(dt * 0.5, params.dt_min)
-            print("  REJECTED (Newton fail, full step)  dt_new = {:.2e}".format(dt_new))
-            return False, dt_new, float('inf'), total_its
+            msg = "REJECTED (Newton fail, full step)  dt_new={:.2e}".format(dt_new)
+            print(msg)
+            if self.log_file is not None:
+                self.log_file.write(msg + "\n\n")
+                self.log_file.flush()
+            return False, dt_new, *_nan4, total_its
 
         self._s_full.data      = self.s.vec
         self._gf_full.vec.data = self.s.vec
@@ -144,8 +176,12 @@ class Solver:
         if not conv:
             self.s.vec.data = self._s_save
             dt_new = max(dt * 0.5, params.dt_min)
-            print("  REJECTED (Newton fail, half-step 1)  dt_new = {:.2e}".format(dt_new))
-            return False, dt_new, float('inf'), total_its
+            msg = "REJECTED (Newton fail, half-step 1)  dt_new={:.2e}".format(dt_new)
+            print(msg)
+            if self.log_file is not None:
+                self.log_file.write(msg + "\n\n")
+                self.log_file.flush()
+            return False, dt_new, *_nan4, total_its
 
         self._s_mid.data = self.s.vec
 
@@ -154,23 +190,50 @@ class Solver:
         if not conv:
             self.s.vec.data = self._s_save
             dt_new = max(dt * 0.5, params.dt_min)
-            print("  REJECTED (Newton fail, half-step 2)  dt_new = {:.2e}".format(dt_new))
-            return False, dt_new, float('inf'), total_its
+            msg = "REJECTED (Newton fail, half-step 2)  dt_new={:.2e}".format(dt_new)
+            print(msg)
+            if self.log_file is not None:
+                self.log_file.write(msg + "\n\n")
+                self.log_file.flush()
+            return False, dt_new, *_nan4, total_its
 
-        diff_c      = self._gf_full.components[2] - self.s.components[2]
-        local_error = msqrt(ngs.Integrate(diff_c ** 2, self.mesh))
+        diff_u  = self._gf_full.components[0] - self.s.components[0]
+        err_u   = msqrt(ngs.Integrate(ngs.InnerProduct(diff_u, diff_u), self.mesh))
 
-        scale  = (params.local_tol / (2.0 * local_error + 1e-30)) ** 0.5
+        diff_p  = self._gf_full.components[1] - self.s.components[1]
+        err_p   = msqrt(ngs.Integrate(diff_p ** 2, self.mesh))
+
+        diff_c  = self._gf_full.components[2] - self.s.components[2]
+        err_c   = msqrt(ngs.Integrate(diff_c ** 2, self.mesh))
+
+        diff_mu = self._gf_full.components[3] - self.s.components[3]
+        err_mu  = msqrt(ngs.Integrate(diff_mu ** 2, self.mesh))
+
+        local_error = max(
+            err_u  / params.local_tol_u,
+            err_c  / params.local_tol
+        )
+
+        scale  = (1.0 / (2.0 * local_error + 1e-30)) ** 0.5
         scale  = min(max(scale, 0.3), 2.0)
         dt_new = 0.9 * dt * scale
         dt_new = min(max(dt_new, params.dt_min), params.dt_max)
 
-        if local_error > params.local_tol:
+        errs_msg = "err_u={:.2e}  err_p={:.2e}  err_c={:.2e}  err_mu={:.2e}".format(
+                   err_u, err_p, err_c, err_mu)
+
+        if local_error > 1.0:
             self.s.vec.data = self._s_save
-            print("  REJECTED  err_c = {:.2e}  tol = {:.2e}  dt_new = {:.2e}".format(
-                  local_error, params.local_tol, dt_new))
-            return False, dt_new, local_error, total_its
+            msg = "REJECTED  {:s}  dt_new={:.2e}".format(errs_msg, dt_new)
+            print(msg)
+            if self.log_file is not None:
+                self.log_file.write(msg + "\n\n")
+                self.log_file.flush()
+            return False, dt_new, err_u, err_p, err_c, err_mu, total_its
         else:
-            print("  ACCEPTED  err_c = {:.2e}  tol = {:.2e}  dt_new = {:.2e}".format(
-                  local_error, params.local_tol, dt_new))
-            return True, dt_new, local_error, total_its
+            msg = "ACCEPTED  {:s}  dt_new={:.2e}".format(errs_msg, dt_new)
+            print(msg)
+            if self.log_file is not None:
+                self.log_file.write(msg + "\n\n")
+                self.log_file.flush()
+            return True, dt_new, err_u, err_p, err_c, err_mu, total_its
